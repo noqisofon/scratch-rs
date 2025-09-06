@@ -28,9 +28,14 @@ fn main() {
     scratch_file_path.push(random_file_leafname);
     scratch_file_path.set_extension("txt");
 
+    let command = match env::var_os("EDITOR") {
+        Some(val) => val,
+        None => "vim".into()
+    };
+
     println!("{:?}", scratch_file_path);
 
-    let mut child = Command::new("vim")
+    let mut child = Command::new(command)
         .arg(scratch_file_path)
         .spawn()
         .expect("failed to execute child");
