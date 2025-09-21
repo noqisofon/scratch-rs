@@ -1,15 +1,20 @@
-// use bpaf::{short, Bpaf, Parser};
-use rand::{distr::Alphanumeric, rng, Rng};
+use bpaf::Bpaf;
+use rand::{Rng, distr::Alphanumeric, rng};
 use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
-// #[derive(Bpaf, Clone, Debug)]
-// #[bpaf(options, version)]
-// #[allow(dead_code)]
-// struct Opts {
-//     current: PathBuf,
-// }
+#[allow(dead_code)]
+#[bpaf(options, version)]
+#[derive(Bpaf, Clone, Debug)]
+struct Options {
+    #[bpaf(short('C'), long, fallback(PathBuf::from(".")))]
+    current: PathBuf,
+    #[bpaf(short('s'), long, fallback(".txt".to_string()))]
+    extension: String,
+    #[bpaf(short('e'), long, fallback("".to_string()))]
+    editor: String,
+}
 
 fn generate_secure_random_string(length: usize) -> String {
     rng()
@@ -20,17 +25,35 @@ fn generate_secure_random_string(length: usize) -> String {
 }
 
 fn main() {
-    let current_dir_path = env::current_dir().unwrap();
+    let opts = options().run();
+    println!("{:#?}", opts);
+
+    let current_dir_path = if opts.current == PathBuf::from(".") {
+        env::current_dir().unwrap()
+    } else {
+        opts.current
+    };
+        
     let random_file_leafname = generate_secure_random_string(10);
 
     let mut scratch_file_path = PathBuf::new();
     scratch_file_path.push(current_dir_path);
     scratch_file_path.push(random_file_leafname);
-    scratch_file_path.set_extension("txt");
 
-    let command = match env::var_os("EDITOR") {
-        Some(val) => val,
-        None => "vim".into()
+    let extension = if opts.extension.starts_with(".") {
+        opts.extension.replace(".", "")
+    } else {
+        opts.extension
+    };
+    scratch_file_path.set_extension(extension);
+
+    let command = if opts.editor.is_empty() {
+        match env::var_os("EDITOR") {
+            Some(val) => val,
+            None => "vim".into(),
+        }
+    } else {
+        opts.editor.into()
     };
 
     println!("{:?}", scratch_file_path);
