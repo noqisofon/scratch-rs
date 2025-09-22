@@ -33,7 +33,7 @@ fn main() {
     } else {
         opts.current
     };
-        
+
     let random_file_leafname = generate_secure_random_string(10);
 
     let mut scratch_file_path = PathBuf::new();
