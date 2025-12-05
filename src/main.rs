@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 #[allow(dead_code)]
-#[bpaf(options, version)]
 #[derive(Bpaf, Clone, Debug)]
+#[bpaf(options, version)]
 struct Options {
     #[bpaf(short('C'), long, fallback(PathBuf::from(".")))]
     current: PathBuf,
