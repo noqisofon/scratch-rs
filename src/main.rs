@@ -8,9 +8,11 @@ use std::process::Command;
 #[derive(Bpaf, Clone, Debug)]
 #[bpaf(options, version)]
 struct Options {
+    #[bpaf(short('b'), long, fallback(10))]
+    bytes: i32,
     #[bpaf(short('C'), long, fallback(PathBuf::from(".")))]
     current: PathBuf,
-    #[bpaf(short('s'), long, fallback(".txt".to_string()))]
+    #[bpaf(short('e'), long, fallback(".txt".to_string()))]
     extension: String,
     #[bpaf(long, fallback(false))]
     visual: bool,
@@ -34,7 +36,7 @@ fn main() {
         opts.current
     };
 
-    let random_file_leafname = generate_secure_random_string(10);
+    let random_file_leafname = generate_secure_random_string(opts.bytes as usize);
 
     let mut scratch_file_path = PathBuf::new();
     scratch_file_path.push(current_dir_path);
@@ -47,26 +49,29 @@ fn main() {
     };
     scratch_file_path.set_extension(extension);
 
-    let command = if opts.visual {
-        match env::var_os("VISUAL") {
-            Some(val) => val,
-            None => "vim".into(),
-        }
-    } else {
-        match env::var_os("EDITOR") {
-            Some(val) => val,
-            None      => "vim".into(),
-        }
-    };
-
     println!("{:?}", scratch_file_path);
 
-    let mut child = Command::new(command)
-        .arg(scratch_file_path)
-        .spawn()
-        .expect("failed to execute child");
+    if opts.visual {
+        let command = match env::var_os("VISUAL") {
+            Some(val) => val,
+            None => "vim".into(),
+        };
 
-    let exit_code = child.wait().expect("failed to wait on child");
+        Command::new(command)
+            .arg(scratch_file_path)
+            .spawn()
+            .expect("failed to execute child");
+    } else {
+        let command = match env::var_os("EDITOR") {
+            Some(val) => val,
+            None => "vim".into(),
+        };
+        let mut child = Command::new(command)
+            .arg(scratch_file_path)
+            .spawn()
+            .expect("failed to execute child");
 
-    assert!(exit_code.success());
+        let exit_code = child.wait().expect("failed to wait on child");
+        assert!(exit_code.success());
+    }
 }
