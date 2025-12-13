@@ -12,8 +12,8 @@ struct Options {
     current: PathBuf,
     #[bpaf(short('s'), long, fallback(".txt".to_string()))]
     extension: String,
-    #[bpaf(short('e'), long, fallback("".to_string()))]
-    editor: String,
+    #[bpaf(long, fallback(false))]
+    visual: bool,
 }
 
 fn generate_secure_random_string(length: usize) -> String {
@@ -47,13 +47,16 @@ fn main() {
     };
     scratch_file_path.set_extension(extension);
 
-    let command = if opts.editor.is_empty() {
-        match env::var_os("EDITOR") {
+    let command = if opts.visual {
+        match env::var_os("VISUAL") {
             Some(val) => val,
             None => "vim".into(),
         }
     } else {
-        opts.editor.into()
+        match env::var_os("EDITOR") {
+            Some(val) => val,
+            None      => "vim".into(),
+        }
     };
 
     println!("{:?}", scratch_file_path);
