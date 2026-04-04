@@ -24,7 +24,7 @@ struct Options {
     bytes: usize,
     #[bpaf(short('C'), long, fallback(PathBuf::from(".")))]
     current: PathBuf,
-    #[bpaf(short('e'), long, fallback(".txt".to_string()))]
+    #[bpaf(short('e'), long, fallback(".md".to_string()))]
     extension: String,
     #[bpaf(long, fallback(false))]
     visual: bool,
