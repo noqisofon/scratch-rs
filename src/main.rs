@@ -150,10 +150,13 @@ fn main() {
 
     // エディタを決定する
     let (env_keys, default_command): (&[&str], &str) = if opts.gui {
-        (&["SCRATCH_GUI_EDITOR"], DEFAULT_SCRATCH_GUI_EDITOR)
+        (
+            &["SCRATCH_GUI_EDITOR", "VISUAL"],
+            DEFAULT_SCRATCH_GUI_EDITOR,
+        )
     } else {
         (
-            &["SCRATCH_TUI_EDITOR", "VISUAL", "EDITOR"],
+            &["SCRATCH_TUI_EDITOR", "EDITOR"],
             DEFAULT_SCRATCH_TUI_EDITOR,
         )
     };
