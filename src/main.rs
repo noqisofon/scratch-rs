@@ -115,9 +115,9 @@ fn editor_command(
     }
 
     let mut words = shell_words::split(&raw)
-        .map_err(|err| format!("cannot parse ${source} ({raw:?}): {err}"))?;
+        .map_err(|err| format!("cannot parse {source} ({raw:?}): {err}"))?;
     if words.is_empty() {
-        return Err(format!("${source} is empty"));
+        return Err(format!("{source} is empty"));
     }
     let program = words.remove(0);
     Ok((program, words))
@@ -131,6 +131,21 @@ fn fail(message: impl std::fmt::Display) -> ! {
 fn main() {
     let opts = options().run();
 
+    // エディタを決定する
+    let (env_keys, default_command): (&[&str], &str) = if opts.gui {
+        (
+            &["SCRATCH_GUI_EDITOR", "VISUAL"],
+            DEFAULT_SCRATCH_GUI_EDITOR,
+        )
+    } else {
+        (
+            &["SCRATCH_TUI_EDITOR", "EDITOR"],
+            DEFAULT_SCRATCH_TUI_EDITOR,
+        )
+    };
+    let (program, args) = editor_command(env_keys, default_command).unwrap_or_else(|err| fail(err));
+
+    // ファイルを作成する
     let dir = std::path::absolute(&opts.current).unwrap_or_else(|err| {
         fail(format_args!(
             "invalid directory {}: {err}",
@@ -147,20 +162,6 @@ fn main() {
         });
 
     println!("Created: {}", scratch_file_path.display());
-
-    // エディタを決定する
-    let (env_keys, default_command): (&[&str], &str) = if opts.gui {
-        (
-            &["SCRATCH_GUI_EDITOR", "VISUAL"],
-            DEFAULT_SCRATCH_GUI_EDITOR,
-        )
-    } else {
-        (
-            &["SCRATCH_TUI_EDITOR", "EDITOR"],
-            DEFAULT_SCRATCH_TUI_EDITOR,
-        )
-    };
-    let (program, args) = editor_command(env_keys, default_command).unwrap_or_else(|err| fail(err));
 
     let mut command = Command::new(&program);
     command.args(&args).arg(&scratch_file_path);
