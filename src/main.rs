@@ -29,7 +29,7 @@ struct Options {
         short('l'),
         long("length"),
         argument("N"),
-        guard(is_positive, "length must be least 1"),
+        guard(is_positive, "length must be at least 1"),
         fallback(10)
     )]
     length: usize,
@@ -86,17 +86,27 @@ fn create_scratch_file(dir: &Path, length: usize, extension: &str) -> io::Result
 
     Err(io::Error::new(
         ErrorKind::AlreadyExists,
-        format!("could not find an name after {MAX_ATTEMPTS} attempts (try larger --length)"),
+        format!(
+            "could not find an unused name after {MAX_ATTEMPTS} attempts (try larger --length)"
+        ),
     ))
 }
 
 /// 環境変数 (なければデフォルト)からエディタのコマンドと引数を組み立てる。
 /// `SCRATCH_TUI_EDITOR="code -w"` のように引数付きで指定されていても動くよう、シェル風に分割する。
-fn editor_command(env_key: &str, default_command: &str) -> Result<(String, Vec<String>), String> {
-    let raw = env::var(env_key)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| default_command.to_string());
+fn editor_command(
+    env_keys: &[&str],
+    default_command: &str,
+) -> Result<(String, Vec<String>), String> {
+    let (source, raw) = env_keys
+        .iter()
+        .find_map(|env_key| {
+            env::var(env_key)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| (format!("${env_key}"), value))
+        })
+        .unwrap_or_else(|| ("default editor".to_string(), default_command.to_string()));
 
     // Windows では `C:\Program Files\...\editor.exe` のような値を
     // シェル風に分割するとバックスラッシュが消えるので実在するパスならそのまま使う。
@@ -104,10 +114,10 @@ fn editor_command(env_key: &str, default_command: &str) -> Result<(String, Vec<S
         return Ok((raw, Vec::new()));
     }
 
-    let mut words =
-        shell_words::split(&raw).map_err(|err| format!("cannot parse ${env_key} ({raw:?}: {err})"))?;
+    let mut words = shell_words::split(&raw)
+        .map_err(|err| format!("cannot parse ${source} ({raw:?}): {err}"))?;
     if words.is_empty() {
-        return Err(format!("${env_key} is empty"));
+        return Err(format!("${source} is empty"));
     }
     let program = words.remove(0);
     Ok((program, words))
@@ -139,12 +149,12 @@ fn main() {
     println!("Created: {}", scratch_file_path.display());
 
     // エディタを決定する
-    let (env_key, default_command) = if opts.gui {
-        ("SCRATCH_GUI_EDITOR", DEFAULT_SCRATCH_GUI_EDITOR)
+    let (env_keys, default_command) = if opts.gui {
+        (&["SCRATCH_GUI_EDITOR"], DEFAULT_SCRATCH_GUI_EDITOR)
     } else {
-        ("SCRATCH_TUI_EDITOR", DEFAULT_SCRATCH_TUI_EDITOR)
+        (&["SCRATCH_TUI_EDITOR"], DEFAULT_SCRATCH_TUI_EDITOR)
     };
-    let (program, args) = editor_command(env_key, default_command).unwrap_or_else(|err| fail(err));
+    let (program, args) = editor_command(env_keys, default_command).unwrap_or_else(|err| fail(err));
 
     let mut command = Command::new(&program);
     command.args(&args).arg(&scratch_file_path);
@@ -172,7 +182,7 @@ fn main() {
     let status = command.status().unwrap_or_else(|err| launch_error(err));
 
     if !status.success() {
-        eprintln!("Edit exited with {status}");
+        eprintln!("Editor exited with {status}");
         // シグナルで落ちた場合などは終了コードが取れないので 1 にする
         process::exit(status.code().unwrap_or(1));
     }
