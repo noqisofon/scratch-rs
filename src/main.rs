@@ -149,10 +149,13 @@ fn main() {
     println!("Created: {}", scratch_file_path.display());
 
     // エディタを決定する
-    let (env_keys, default_command) = if opts.gui {
+    let (env_keys, default_command): (&[&str], &str) = if opts.gui {
         (&["SCRATCH_GUI_EDITOR"], DEFAULT_SCRATCH_GUI_EDITOR)
     } else {
-        (&["SCRATCH_TUI_EDITOR"], DEFAULT_SCRATCH_TUI_EDITOR)
+        (
+            &["SCRATCH_TUI_EDITOR", "VISUAL", "EDITOR"],
+            DEFAULT_SCRATCH_TUI_EDITOR,
+        )
     };
     let (program, args) = editor_command(env_keys, default_command).unwrap_or_else(|err| fail(err));
 
