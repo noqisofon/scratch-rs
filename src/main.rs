@@ -1,36 +1,62 @@
 use bpaf::Bpaf;
 use rand::{Rng, distr::Alphanumeric, rng};
 use std::env;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::fs::File;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::process::{self, Command, Stdio};
 
 #[cfg(target_os = "windows")]
-const DEFAULT_EDITOR: &str = "edit";
+const DEFAULT_SCRATCH_TUI_EDITOR: &str = "edit";
 
 #[cfg(not(target_os = "windows"))]
-const DEFAULT_EDITOR: &str = "vim";
+const DEFAULT_SCRATCH_TUI_EDITOR: &str = "vim";
 
 #[cfg(target_os = "windows")]
-const DEFAULT_VISUAL: &str = "notepad";
+const DEFAULT_SCRATCH_GUI_EDITOR: &str = "notepad";
 
 #[cfg(not(target_os = "windows"))]
-const DEFAULT_VISUAL: &str = "gvim";
+const DEFAULT_SCRATCH_GUI_EDITOR: &str = "gvim";
 
-#[allow(dead_code)]
-#[derive(Bpaf, Clone, Debug)]
+/// 名前が衝突した時に作り直す最大回数。
+const MAX_ATTEMPTS: usize = 16;
+
+#[derive(Bpaf)]
 #[bpaf(options, version)]
 struct Options {
-    #[bpaf(short('b'), long, fallback(10))]
-    bytes: usize,
-    #[bpaf(short('C'), long, fallback(PathBuf::from(".")))]
+    /// ファイル名のランダム部分の文字数 (1 以上)
+    #[bpaf(
+        short('l'),
+        long("length"),
+        argument("N"),
+        guard(is_positive, "length must be least 1"),
+        fallback(10)
+    )]
+    length: usize,
+
+    /// ファイルを作るディレクトリ
+    #[bpaf(short('C'), long, argument("DIR"), fallback(PathBuf::from(".")))]
     current: PathBuf,
-    #[bpaf(short('e'), long, fallback(".md".to_string()))]
+
+    /// ファイルの拡張子 (先頭の `.` はあってもなくてもよい。空文字なら拡張子なし)
+    #[bpaf(
+        short('e'),
+        long,
+        argument("EXT"),
+        fallback(".md".to_string())
+    )]
     extension: String,
-    #[bpaf(long, fallback(false))]
-    visual: bool,
+
+    /// GUI エディタで開き、終了を待たない
+    #[bpaf(long)]
+    gui: bool,
 }
 
-fn generate_secure_random_string(length: usize) -> String {
+fn is_positive(n: &usize) -> bool {
+    *n > 0
+}
+
+fn random_leafname(length: usize) -> String {
     rng()
         .sample_iter(&Alphanumeric)
         .take(length)
@@ -38,60 +64,116 @@ fn generate_secure_random_string(length: usize) -> String {
         .collect()
 }
 
+/// `dir` の中にランダムな名前で空ファイルを実際に作り、そのパスを返す。
+/// `create_new()` は既存ファイルがあると失敗するので、衝突したら名前を作り直す。
+fn create_scratch_file(dir: &Path, length: usize, extension: &str) -> io::Result<PathBuf> {
+    let extension = extension.trim_start_matches('.');
+
+    for _ in 0..MAX_ATTEMPTS {
+        let mut name = random_leafname(length);
+        if !extension.is_empty() {
+            name.push('.');
+            name.push_str(extension);
+        }
+
+        let path = dir.join(name);
+        match File::create_new(&path) {
+            Ok(_) => return Ok(path),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+
+    Err(io::Error::new(
+        ErrorKind::AlreadyExists,
+        format!("could not find an name after {MAX_ATTEMPTS} attempts (try larger --length)"),
+    ))
+}
+
+/// 環境変数 (なければデフォルト)からエディタのコマンドと引数を組み立てる。
+/// `SCRATCH_TUI_EDITOR="code -w"` のように引数付きで指定されていても動くよう、シェル風に分割する。
+fn editor_command(env_key: &str, default_command: &str) -> Result<(String, Vec<String>), String> {
+    let raw = env::var(env_key)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| default_command.to_string());
+
+    // Windows では `C:\Program Files\...\editor.exe` のような値を
+    // シェル風に分割するとバックスラッシュが消えるので実在するパスならそのまま使う。
+    if cfg!(target_os = "windows") && Path::new(&raw).is_file() {
+        return Ok((raw, Vec::new()));
+    }
+
+    let mut words =
+        shell_words::split(&raw).map_err(|err| format!("cannot parse ${env_key} ({raw:?}: {err})"))?;
+    if words.is_empty() {
+        return Err(format!("${env_key} is empty"));
+    }
+    let program = words.remove(0);
+    Ok((program, words))
+}
+
+fn fail(message: impl std::fmt::Display) -> ! {
+    eprintln!("Error: {message}");
+    process::exit(1);
+}
+
 fn main() {
     let opts = options().run();
 
-    let random_file_leafname = generate_secure_random_string(opts.bytes);
+    let dir = std::path::absolute(&opts.current).unwrap_or_else(|err| {
+        fail(format_args!(
+            "invalid directory {}: {err}",
+            opts.current.display()
+        ))
+    });
 
-    let mut scratch_file_path = if opts.current == PathBuf::from(".") {
-        env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-    } else {
-        opts.current
-    };
-    scratch_file_path.push(random_file_leafname);
-    scratch_file_path.set_extension(opts.extension.trim_start_matches('.'));
+    let scratch_file_path =
+        create_scratch_file(&dir, opts.length, &opts.extension).unwrap_or_else(|err| {
+            fail(format_args!(
+                "failed to create scratch file in {}: {err}",
+                dir.display()
+            ))
+        });
 
-    println!("Created: {:?}", scratch_file_path);
+    println!("Created: {}", scratch_file_path.display());
 
     // エディタを決定する
-    let (env_key, default_command) = if opts.visual {
-        ("VISUAL", DEFAULT_VISUAL)
+    let (env_key, default_command) = if opts.gui {
+        ("SCRATCH_GUI_EDITOR", DEFAULT_SCRATCH_GUI_EDITOR)
     } else {
-        ("EDITOR", DEFAULT_EDITOR)
+        ("SCRATCH_TUI_EDITOR", DEFAULT_SCRATCH_TUI_EDITOR)
+    };
+    let (program, args) = editor_command(env_key, default_command).unwrap_or_else(|err| fail(err));
+
+    let mut command = Command::new(&program);
+    command.args(&args).arg(&scratch_file_path);
+    let launch_error = |err: io::Error| -> ! {
+        // 開けなかった空ファイルは残さない
+        let _ = std::fs::remove_file(&scratch_file_path);
+        fail(format_args!("failed to launch editor {program:?}: {err}"));
     };
 
-    let editor = env::var_os(env_key).unwrap_or_else(|| default_command.into());
-
     // 実行
-    let mut child = if opts.visual {
-        Command::new(&editor)
-            .arg(&scratch_file_path)
+    if opts.gui {
+        // GUI エディタは切り離して起動し、終了を待たずに抜ける
+        if let Err(err) = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .unwrap_or_else(|err| {
-                eprintln!("Error: Failed to launch editor {:?}: {}", editor, err);
-                std::process::exit(1);
-            })
-    } else {
-        Command::new(&editor)
-            .arg(&scratch_file_path)
-            .spawn()
-            .unwrap_or_else(|err| {
-                eprintln!("Error: Failed to launch editor {:?}: {}", editor, err);
-                std::process::exit(1);
-            })
-    };
-
-    if !opts.visual {
-        let status = child.wait().unwrap_or_else(|err| {
-            eprintln!("Error: Failed to wait for editor: {}", err);
-            std::process::exit(1);
-        });
-
-        if !status.success() {
-            eprintln!("Editor exited with non-zero status.");
+        {
+            launch_error(err);
         }
+        return;
+    }
+
+    // 端末エディタは起動して終了まで待つ
+    let status = command.status().unwrap_or_else(|err| launch_error(err));
+
+    if !status.success() {
+        eprintln!("Edit exited with {status}");
+        // シグナルで落ちた場合などは終了コードが取れないので 1 にする
+        process::exit(status.code().unwrap_or(1));
     }
 }
